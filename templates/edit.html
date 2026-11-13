@@ -47,6 +47,30 @@
   </form>
 </div>
 
+{% if siblings %}
+<div class="card">
+  <h1>Other policies of this member ({{ siblings|length }})</h1>
+  <p class="muted">One gift per member: delivery status, received-by and mobile are shared by all policies.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Account No</th><th>Open Date</th><th>Due</th><th>Policy Amt</th><th>Amount Due</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for s in siblings %}
+    <tr>
+      <td>{{ s.account_number }}</td><td>{{ s.open_date }}</td>
+      <td class="num">{{ s.due }}</td>
+      <td class="num">{{ '{:,.2f}'.format(s.policy_amt or 0) }}</td>
+      <td class="num">{{ '{:,.2f}'.format(s.amount_due or 0) }}</td>
+      <td><span class="badge {{ s.dist_status|lower }}">{{ s.dist_status }}</span></td>
+      <td><a class="btn small" href="{{ url_for('main.edit', rid=s.id) }}">Open</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
+
 <div class="card">
   <h1>History</h1>
   {% if history %}

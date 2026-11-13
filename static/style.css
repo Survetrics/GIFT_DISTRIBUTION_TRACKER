@@ -71,3 +71,5 @@ input.mini { width:120px; padding:5px 8px; font-size:.82rem; }
 .danger-zone { border-color:#fecaca; }
 td.wrap { white-space:normal; min-width:260px; }
 h2 { font-size:1rem; margin:18px 0 8px; }
+
+.badge.multi { background:#e0e7ff; color:#3730a3; margin-left:6px; }

@@ -161,6 +161,7 @@ def import_rows(rows, can_touch=None):
     """
     existing = {(r.member_code, r.account_number): r for r in Record.query.all()}
     added = updated = blocked = 0
+    codes = {d["member_code"] for d in rows}
     for data in rows:
         key = (data["member_code"], data["account_number"])
         record = existing.get(key)
@@ -201,6 +202,21 @@ def import_rows(rows, can_touch=None):
         if data["remark"] and data["remark"] != record.auto_remark():
             record.remark = data["remark"]
             record.remark_manual = True
+    # one gift per member: if any policy of a member is delivered, all of them are
+    by_member = {}
+    for rec in existing.values():
+        if rec.member_code in codes:
+            by_member.setdefault(rec.member_code, []).append(rec)
+    for group in by_member.values():
+        done = next((r for r in group if r.dist_status == "Delivered"), None)
+        if done is None:
+            continue
+        for r in group:
+            if r.dist_status != "Delivered" and (not can_touch or can_touch(r.branch_name)):
+                r.dist_status = "Delivered"
+                r.delivered_at = done.delivered_at
+                r.delivered_to = r.delivered_to or done.delivered_to
+                r.mob = r.mob or done.mob
     db.session.commit()
     return added, updated, blocked
 

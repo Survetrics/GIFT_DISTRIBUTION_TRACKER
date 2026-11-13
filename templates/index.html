@@ -2,6 +2,7 @@
 {% block content %}
 <div class="stats">
   <div><b>{{ stats.total }}</b><span>Total members</span></div>
+  <div><b>{{ stats.policies }}</b><span>Policies</span></div>
   <div><b>{{ stats.delivered }}</b><span>Delivered</span></div>
   <div><b>{{ stats.pending }}</b><span>Pending</span></div>
   <div><b>Rs. {{ '{:,.0f}'.format(stats.due_total) }}</b><span>Total amount due</span></div>
@@ -47,7 +48,7 @@
   <tr>
     <td><input type="checkbox" name="ids" value="{{ r.id }}" form="bulk"></td>
     <td>{{ r.branch_name }}</td>
-    <td>{{ r.member_code }}</td>
+    <td>{{ r.member_code }}{% set n = policy_counts.get(r.member_code, 1) %}{% if n > 1 %} <span class="badge multi" title="One gift per member">{{ n }} policies</span>{% endif %}</td>
     <td>{{ r.member_name }}</td>
     <td>{{ r.member_mobile }}</td>
     <td>{{ r.account_number }}</td>

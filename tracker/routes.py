@@ -73,22 +73,41 @@ def _filtered(q, status):
     return query.order_by(Record.member_code, Record.account_number)
 
 
-def _mark_delivered(rec, delivered_to=""):
-    rec.dist_status = "Delivered"
-    rec.delivered_at = now_ist()
-    if delivered_to:
-        rec.delivered_to = delivered_to
-    rec.updated_by = current_user.username
-    rec.updated_at = now_ist()
-    log_event(current_user.username, "delivered", f"delivered_to: {_fmt(rec.delivered_to)}", rec)
+def _siblings(rec):
+    """All policies (rows) of the same member the current user may see, including rec."""
+    rows = scoped_records(current_user).filter(Record.member_code == rec.member_code).all()
+    return rows if any(r.id == rec.id for r in rows) else rows + [rec]
 
 
-def _mark_pending(rec):
-    rec.dist_status = "Pending"
-    rec.delivered_at = None
-    rec.updated_by = current_user.username
-    rec.updated_at = now_ist()
-    log_event(current_user.username, "undo delivery", "dist_status: Delivered → Pending", rec)
+def _delivered_policy(siblings):
+    return next((r for r in siblings if r.dist_status == "Delivered"), None)
+
+
+def _mark_delivered(rec, delivered_to="", siblings=None):
+    """One gift per member: every policy of the member becomes delivered together."""
+    siblings = siblings or _siblings(rec)
+    now = now_ist()
+    for r in siblings:
+        r.dist_status = "Delivered"
+        r.delivered_at = now
+        if delivered_to:
+            r.delivered_to = delivered_to
+        r.updated_by = current_user.username
+        r.updated_at = now
+    note = f"; applied to {len(siblings)} policies" if len(siblings) > 1 else ""
+    log_event(current_user.username, "delivered", f"delivered_to: {_fmt(rec.delivered_to)}{note}", rec)
+
+
+def _mark_pending(rec, siblings=None):
+    siblings = siblings or _siblings(rec)
+    now = now_ist()
+    for r in siblings:
+        r.dist_status = "Pending"
+        r.delivered_at = None
+        r.updated_by = current_user.username
+        r.updated_at = now
+    note = f"; applied to {len(siblings)} policies" if len(siblings) > 1 else ""
+    log_event(current_user.username, "undo delivery", f"dist_status: Delivered → Pending{note}", rec)
 
 
 # ---------------------------------------------------------------- auth
@@ -162,16 +181,27 @@ def index():
     page = request.args.get("page", 1, type=int)
 
     base = scoped_records(current_user)
+    member_count = func.count(func.distinct(Record.member_code))
     stats = {
-        "total": base.count(),
-        "delivered": base.filter(Record.dist_status == "Delivered").count(),
+        "total": base.with_entities(member_count).scalar() or 0,  # members (one gift each)
+        "policies": base.count(),
+        "delivered": base.filter(Record.dist_status == "Delivered").with_entities(member_count).scalar() or 0,
         "due_total": base.with_entities(func.coalesce(func.sum(Record.amount_due), 0)).scalar(),
     }
     stats["pending"] = stats["total"] - stats["delivered"]
 
     pagination = _filtered(q, status).paginate(page=page, per_page=PER_PAGE, error_out=False)
+    codes = {r.member_code for r in pagination.items}
+    policy_counts = {}
+    if codes:
+        policy_counts = dict(
+            base.filter(Record.member_code.in_(codes))
+            .with_entities(Record.member_code, func.count(Record.id))
+            .group_by(Record.member_code)
+            .all()
+        )
     return render_template("index.html", pagination=pagination, q=q, status=status,
-                           stats=stats, statuses=DIST_STATUSES)
+                           stats=stats, statuses=DIST_STATUSES, policy_counts=policy_counts)
 
 
 # ---------------------------------------------------------------- dashboard
@@ -179,17 +209,18 @@ def index():
 @login_required
 def dashboard():
     base = scoped_records(current_user)
-    delivered_case = case((Record.dist_status == "Delivered", 1), else_=0)
-    due_case = case((Record.amount_due > 0, 1), else_=0)
-    kyc_case = case((func.coalesce(Record.kyc_status, "") != "Done", 1), else_=0)
+    # counts are per member (one gift each), not per policy
+    delivered_case = case((Record.dist_status == "Delivered", Record.member_code))
+    due_case = case((Record.amount_due > 0, Record.member_code))
+    kyc_case = case((func.coalesce(Record.kyc_status, "") != "Done", Record.member_code))
     result = (
         base.with_entities(
             Record.branch_name,
-            func.count(Record.id),
-            func.sum(delivered_case),
-            func.sum(due_case),
+            func.count(func.distinct(Record.member_code)),
+            func.count(func.distinct(delivered_case)),
+            func.count(func.distinct(due_case)),
             func.coalesce(func.sum(Record.amount_due), 0),
-            func.sum(kyc_case),
+            func.count(func.distinct(kyc_case)),
         )
         .group_by(Record.branch_name)
         .order_by(Record.branch_name)
@@ -285,6 +316,16 @@ def edit(rid):
         if remark and remark != rec.remark:
             rec.remark, rec.remark_manual = remark, True
 
+        delivery_changed = any(before[f] != getattr(rec, f) for f in ("dist_status", "delivered_to", "mob"))
+        others = [r for r in _siblings(rec) if r.id != rec.id] if delivery_changed else []
+        for other in others:  # one gift per member: delivery details are shared by all policies
+            other.dist_status = rec.dist_status
+            other.delivered_at = rec.delivered_at
+            other.delivered_to = rec.delivered_to
+            other.mob = rec.mob
+            other.updated_by = current_user.username
+            other.updated_at = now_ist()
+
         rec.updated_by = current_user.username
         rec.updated_at = now_ist()
         changes = [
@@ -292,6 +333,8 @@ def edit(rid):
             for field in TRACKED_FIELDS
             if before[field] != getattr(rec, field)
         ]
+        if changes and others:
+            changes.append(f"delivery details copied to {len(others)} other policy(ies)")
         if changes:
             log_event(current_user.username, "edit", "; ".join(changes), rec)
         db.session.commit()
@@ -304,23 +347,28 @@ def edit(rid):
         .limit(15)
         .all()
     )
+    siblings = [r for r in _siblings(rec) if r.id != rec.id]
     return render_template("edit.html", rec=rec, statuses=DIST_STATUSES,
                            kyc_statuses=KYC_STATUSES, remark_options=REMARK_OPTIONS,
-                           history=history)
+                           history=history, siblings=siblings)
 
 
 @bp.route("/record/<int:rid>/deliver", methods=["POST"])
 @login_required
 def deliver(rid):
     rec = scoped_records(current_user).filter(Record.id == rid).first_or_404()
-    if rec.dist_status == "Delivered":
-        when = rec.delivered_at.strftime("%d/%m/%Y %H:%M") if rec.delivered_at else "earlier"
-        flash(f"{rec.member_name} was already delivered ({when}"
-              f"{', to ' + rec.delivered_to if rec.delivered_to else ''}). Nothing changed.", "warning")
+    siblings = _siblings(rec)
+    done = _delivered_policy(siblings)
+    if done:
+        when = done.delivered_at.strftime("%d/%m/%Y %H:%M") if done.delivered_at else "earlier"
+        flash(f"{rec.member_name} already received the gift ({when}"
+              f"{', to ' + done.delivered_to if done.delivered_to else ''}). "
+              "One gift per member, so nothing changed.", "warning")
     else:
-        _mark_delivered(rec, request.form.get("delivered_to", "").strip()[:120])
+        _mark_delivered(rec, request.form.get("delivered_to", "").strip()[:120], siblings)
         db.session.commit()
-        flash(f"{rec.member_name} marked as delivered.", "success")
+        extra = f" (all {len(siblings)} policies)" if len(siblings) > 1 else ""
+        flash(f"{rec.member_name} marked as delivered{extra}.", "success")
     return redirect(_safe_next(request.form.get("next")) or url_for("main.index"))
 
 
@@ -328,10 +376,11 @@ def deliver(rid):
 @login_required
 def undo_delivery(rid):
     rec = scoped_records(current_user).filter(Record.id == rid).first_or_404()
-    if rec.dist_status != "Delivered":
+    siblings = _siblings(rec)
+    if not _delivered_policy(siblings):
         flash(f"{rec.member_name} is not marked as delivered.", "warning")
     else:
-        _mark_pending(rec)
+        _mark_pending(rec, siblings)
         db.session.commit()
         flash(f"{rec.member_name} set back to pending.", "success")
     return redirect(_safe_next(request.form.get("next")) or url_for("main.index"))
@@ -360,21 +409,26 @@ def bulk():
         return redirect(url_for("main.index"))
 
     records = scoped_records(current_user).filter(Record.id.in_(ids)).all()
-    done = skipped = 0
+    members = {}  # one gift per member: several selected policies of a member count once
     for rec in records:
+        members.setdefault(rec.member_code, rec)
+    done = skipped = 0
+    for rec in members.values():
+        siblings = _siblings(rec)
+        delivered = _delivered_policy(siblings) is not None
         if action == "delivered":
-            if rec.dist_status == "Delivered":
+            if delivered:
                 skipped += 1  # block double delivery
                 continue
-            _mark_delivered(rec, delivered_to)
+            _mark_delivered(rec, delivered_to, siblings)
         else:
-            if rec.dist_status != "Delivered":
+            if not delivered:
                 skipped += 1
                 continue
-            _mark_pending(rec)
+            _mark_pending(rec, siblings)
         done += 1
     db.session.commit()
-    message = f"{done} record(s) updated."
+    message = f"{done} member(s) updated."
     if skipped:
         message += f" {skipped} skipped (already {'delivered' if action == 'delivered' else 'pending'})."
     flash(message, "success" if done else "warning")
