@@ -13,6 +13,9 @@
   {% if missing_policy %}
   <div class="flash warning">{{ missing_policy }} row(s) have Due &gt; 0 but no Policy Amt, so their Amount Due will be 0 until you fill the policy amount.</div>
   {% endif %}
+  {% if missing_due %}
+  <div class="flash warning">{{ missing_due }} row(s) have no readable Due. New records are marked "Due missing"; existing ones keep the Due already saved.</div>
+  {% endif %}
 
   <h2>First {{ sample|length }} of {{ total }} rows</h2>
   <div class="table-wrap">
@@ -22,7 +25,7 @@
     {% for r in sample %}
     <tr>
       <td>{{ r.branch_name }}</td><td>{{ r.member_code }}</td><td>{{ r.member_name }}</td>
-      <td>{{ r.account_number }}</td><td class="num">{{ r.due }}</td>
+      <td>{{ r.account_number }}</td><td class="num">{{ r.due if r.due is not none else '' }}</td>
       <td class="num">{{ '{:,.2f}'.format(r.policy_amt) if r.policy_amt is not none else '' }}</td>
       <td>{{ r.dist_status }}</td>
     </tr>

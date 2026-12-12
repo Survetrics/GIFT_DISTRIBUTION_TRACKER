@@ -1,11 +1,15 @@
 databases:
   - name: gift-tracker-db
-    plan: free
+    plan: 0.1c-256mb              # paid: Render deletes free databases after 30 days
+    region: singapore
+    ipAllowList: []               # only reachable from inside Render
 
 services:
   - type: web
     name: gift-tracker
     runtime: python
+    region: singapore
+    healthCheckPath: /healthz
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn wsgi:app --workers 1 --threads 4 --timeout 120

@@ -82,7 +82,7 @@ def _dist_status(value):
 
 
 def _read_table(file_storage):
-    """Return (header_row, data_rows) from an .xlsx/.xlsm/.csv upload (no pandas/numpy needed)."""
+    """Return (header_row, data_rows, sheet row number of the first data row) from an .xlsx/.xlsm/.csv upload (no pandas/numpy needed)."""
     filename = (file_storage.filename or "").lower()
     raw = file_storage.read()
     try:
@@ -109,13 +109,13 @@ def _read_table(file_storage):
 
     for index, row in enumerate(rows):
         if any(_text(cell) for cell in row):
-            return row, rows[index + 1:]
+            return row, rows[index + 1:], index + 2
     raise ParseError("The file is empty.")
 
 
 def parse_file(file_storage):
     """Read an uploaded .xlsx/.csv. Returns (rows, skipped_count)."""
-    header, data_rows = _read_table(file_storage)
+    header, data_rows, first_row = _read_table(file_storage)
 
     found = {}  # field -> column index
     for index, cell in enumerate(header):
@@ -136,15 +136,19 @@ def parse_file(file_storage):
         return source[index] if index is not None and index < len(source) else None
 
     rows, skipped = [], 0
-    for source in data_rows:
+    for number, source in enumerate(data_rows, first_row):
         if not any(_text(c) for c in source):
             continue  # fully blank line
         row = {f: _text(cell(source, f)) for f in TEXT_FIELDS}
         if not row["member_code"] or not row["member_name"]:
             skipped += 1
             continue
+        for field in TEXT_FIELDS:  # PostgreSQL refuses longer values
+            limit = Record.__table__.c[field].type.length
+            if len(row[field]) > limit:
+                raise ParseError(f"Row {number}: {field.replace('_', ' ').title()} is longer than {limit} characters.")
         due = _number(cell(source, "due"))
-        row["due"] = max(int(round(due)), 0) if due is not None else 0
+        row["due"] = max(int(round(due)), 0) if due is not None else None
         policy = _number(cell(source, "policy_amt"))
         row["policy_amt"] = max(policy, 0) if policy is not None else None
         row["dist_status"] = _dist_status(row["dist_status"])
@@ -156,8 +160,9 @@ def import_rows(rows, can_touch=None):
     """Insert new records / update existing ones (key: member code + account no).
 
     Master fields always come from the file; tracking fields (distribution status,
-    delivered to, mob, KYC, remark, policy amount) only overwrite when the file
-    has a value, so work done in the app is not lost on re-upload.
+    delivered to, mob, KYC, remark, due, policy amount) only overwrite when the file
+    has a value, so work done in the app is not lost on re-upload. A delivery is never
+    taken back by a file: use Undo in the app for that.
     """
     existing = {(r.member_code, r.account_number): r for r in Record.query.all()}
     added = updated = blocked = 0
@@ -169,11 +174,13 @@ def import_rows(rows, can_touch=None):
             blocked += 1  # row belongs to another branch
             continue
         is_new = record is None
+        old_auto = None if is_new or record.remark_manual else record.remark
         if is_new:
             record = Record(
                 member_code=data["member_code"],
                 account_number=data["account_number"],
                 dist_status="Pending",
+                due=None,
                 policy_amt=0,
             )
             db.session.add(record)
@@ -187,22 +194,22 @@ def import_rows(rows, can_touch=None):
         record.member_mobile = data["member_mobile"]
         record.open_date = data["open_date"]
         record.close_date = data["close_date"]
-        record.due = data["due"]
+        if data["due"] is not None:
+            record.due = data["due"]
         if data["policy_amt"] is not None:
             record.policy_amt = data["policy_amt"]
         for field in ("delivered_to", "mob", "kyc_status"):
             if data[field]:
                 setattr(record, field, data[field])
-        if data["dist_status"]:
-            if data["dist_status"] == "Delivered" and record.dist_status != "Delivered":
-                record.delivered_at = now_ist()
-            record.dist_status = data["dist_status"]
+        if data["dist_status"] == "Delivered" and record.dist_status != "Delivered":
+            record.delivered_at = now_ist()
+            record.dist_status = "Delivered"
         record.recalc()
         # keep a remark from the file only if it differs from the auto-generated one
-        if data["remark"] and data["remark"] != record.auto_remark():
+        if data["remark"] and data["remark"] not in (record.auto_remark(), old_auto):
             record.remark = data["remark"]
             record.remark_manual = True
-    # one gift per member: if any policy of a member is delivered, all of them are
+    # one gift per member: if any policy of a member is delivered, all of them are, in every branch
     by_member = {}
     for rec in existing.values():
         if rec.member_code in codes:
@@ -212,7 +219,7 @@ def import_rows(rows, can_touch=None):
         if done is None:
             continue
         for r in group:
-            if r.dist_status != "Delivered" and (not can_touch or can_touch(r.branch_name)):
+            if r.dist_status != "Delivered":
                 r.dist_status = "Delivered"
                 r.delivered_at = done.delivered_at
                 r.delivered_to = r.delivered_to or done.delivered_to

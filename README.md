@@ -25,10 +25,14 @@ Open http://127.0.0.1:5000 and log in as `admin` (default password `admin123` if
 
 ## Deploy on Render
 1. Push this folder to a GitHub repo.
-2. Render → **New → Blueprint** → select the repo (uses `render.yaml`; creates the web service + free PostgreSQL).
+2. Render → **New → Blueprint** → select the repo (uses `render.yaml`; creates the web service + a paid PostgreSQL; Render deletes free databases after 30 days).
 3. When asked, set `ADMIN_PASSWORD`. Deploy.
 
 Data lives in PostgreSQL via `DATABASE_URL`, so it survives redeploys. (Without it, SQLite is used locally only.)
+Online the app refuses to start without its own `SECRET_KEY`, `ADMIN_PASSWORD` and `DATABASE_URL`.
+
+## Tests
+`pip install pytest` then `python -m pytest tests`
 
 ## Structure
 ```

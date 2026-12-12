@@ -74,9 +74,8 @@ def _filtered(q, status):
 
 
 def _siblings(rec):
-    """All policies (rows) of the same member the current user may see, including rec."""
-    rows = scoped_records(current_user).filter(Record.member_code == rec.member_code).all()
-    return rows if any(r.id == rec.id for r in rows) else rows + [rec]
+    """All policies (rows) of the same member in every branch: one gift per member."""
+    return Record.query.filter(Record.member_code == rec.member_code).all()
 
 
 def _delivered_policy(siblings):
@@ -108,6 +107,11 @@ def _mark_pending(rec, siblings=None):
         r.updated_at = now
     note = f"; applied to {len(siblings)} policies" if len(siblings) > 1 else ""
     log_event(current_user.username, "undo delivery", f"dist_status: Delivered → Pending{note}", rec)
+
+
+@bp.route("/healthz")
+def healthz():
+    return "ok"
 
 
 # ---------------------------------------------------------------- auth
@@ -288,9 +292,9 @@ def edit(rid):
     if request.method == "POST":
         form = request.form
         try:
-            due = int(form.get("due") or 0)
+            due = int(form["due"]) if form.get("due", "").strip() else None  # blank = not known
             policy = float(form.get("policy_amt") or 0)
-            if due < 0 or policy < 0:
+            if (due or 0) < 0 or policy < 0:
                 raise ValueError
         except ValueError:
             flash("Due and Policy amount must be non-negative numbers.", "error")
@@ -311,9 +315,10 @@ def edit(rid):
         rec.kyc_status = form.get("kyc_status", "").strip()[:40]
 
         remark = form.get("remark", "").strip()[:255]
+        untouched = not rec.remark_manual and remark == before["remark"]  # the old automatic text
         rec.remark_manual = False
         rec.recalc()  # Amount Due = Policy x Due, auto remark
-        if remark and remark != rec.remark:
+        if remark and not untouched and remark != rec.remark:
             rec.remark, rec.remark_manual = remark, True
 
         delivery_changed = any(before[f] != getattr(rec, f) for f in ("dist_status", "delivered_to", "mob"))
@@ -347,7 +352,8 @@ def edit(rid):
         .limit(15)
         .all()
     )
-    siblings = [r for r in _siblings(rec) if r.id != rec.id]
+    siblings = scoped_records(current_user).filter(
+        Record.member_code == rec.member_code, Record.id != rec.id).all()
     return render_template("edit.html", rec=rec, statuses=DIST_STATUSES,
                            kyc_statuses=KYC_STATUSES, remark_options=REMARK_OPTIONS,
                            history=history, siblings=siblings)
@@ -482,7 +488,8 @@ def upload():
             other_branch=other_branch,
             total=len(allowed),
             sample=allowed[:10],
-            missing_policy=sum(1 for r in allowed if r["due"] > 0 and not r["policy_amt"]),
+            missing_policy=sum(1 for r in allowed if (r["due"] or 0) > 0 and not r["policy_amt"]),
+            missing_due=sum(1 for r in allowed if r["due"] is None),
         )
     return render_template("upload.html", branches=BRANCHES)
 

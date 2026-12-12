@@ -9,6 +9,22 @@ from .extensions import csrf, db, login_manager
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def _check_online_settings(config):
+    """The default key, password and SQLite file are only for your own PC: refuse to start online with them."""
+    if not (os.environ.get("RENDER") or os.environ.get("DATABASE_URL")):
+        return
+    if len(config["SECRET_KEY"]) < 32 or not os.environ.get("SECRET_KEY"):
+        raise RuntimeError("Set SECRET_KEY to 32+ random characters before running online.")
+    if os.environ.get("ADMIN_PASSWORD", "admin123") in ("admin123", "change-me-now"):
+        raise RuntimeError("Set ADMIN_PASSWORD to your own password before running online.")
+    if config["SQLALCHEMY_DATABASE_URI"] == _local_db_url():
+        raise RuntimeError("Set DATABASE_URL to a PostgreSQL database before running online.")
+
+
+def _local_db_url():
+    return "sqlite:///" + os.path.join(BASE_DIR, "data", "gift_tracker.db")
+
+
 def create_app(test_config=None):
     app = Flask(
         __name__,
@@ -16,9 +32,7 @@ def create_app(test_config=None):
         static_folder=os.path.join(BASE_DIR, "static"),
     )
 
-    db_url = os.environ.get("DATABASE_URL") or "sqlite:///" + os.path.join(
-        BASE_DIR, "data", "gift_tracker.db"
-    )
+    db_url = os.environ.get("DATABASE_URL") or _local_db_url()
     if db_url.startswith("postgres://"):  # SQLAlchemy needs the postgresql:// scheme
         db_url = db_url.replace("postgres://", "postgresql://", 1)
 
@@ -33,7 +47,10 @@ def create_app(test_config=None):
     if test_config:
         app.config.update(test_config)
 
-    os.makedirs(os.path.join(BASE_DIR, "data"), exist_ok=True)
+    _check_online_settings(app.config)
+
+    if app.config["SQLALCHEMY_DATABASE_URI"] == _local_db_url():
+        os.makedirs(os.path.join(BASE_DIR, "data"), exist_ok=True)
 
     db.init_app(app)
     csrf.init_app(app)
