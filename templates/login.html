@@ -1,14 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Login · Gift Tracker{% endblock %}
 {% block content %}
-<div class="card narrow">
-  <h1>🎁 Gift Tracker</h1>
-  <p class="muted">Sign in to continue</p>
+<div class="mk-login">
+  <img src="{{ url_for('static', filename='mkccsl-logo.png') }}" alt="Manav Kalyan Credit Co-operative Society Ltd.">
+  <p class="soc">Manav Kalyan Credit Co-operative Society Ltd.</p>
+  <h1>Gift Tracker</h1>
+  <p class="muted" style="margin:0">Sign in to continue</p>
   <form method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <label>Username <input name="username" required autofocus autocomplete="username"></label>
+    <label>Username <input type="text" name="username" required autofocus autocomplete="username"></label>
     <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
-    <button class="btn">Login</button>
+    <button class="btn">Sign in</button>
   </form>
 </div>
 {% endblock %}

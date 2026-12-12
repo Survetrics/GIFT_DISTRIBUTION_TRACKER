@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Gift Tracker{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', filename='mkccsl-logo.png') }}"><link rel="stylesheet" href="{{ url_for('static', filename='brand.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 {% if current_user.is_authenticated %}
-<header class="nav">
-  <a class="brand" href="{{ url_for('main.index') }}">🎁 Gift Tracker</a>
+<header class="mk-head nav">
+  <a class="mk-brand" href="{{ url_for('main.index') }}"><img src="{{ url_for('static', filename='mkccsl-logo.png') }}" alt=""><span><span class="soc">Manav Kalyan</span><span class="tool">Gift Tracker</span></span></a>
   <nav>
     <a href="{{ url_for('main.index') }}">Search</a>
     <a href="{{ url_for('main.dashboard') }}">Dashboard</a>
@@ -34,5 +35,7 @@
   {% endwith %}
   {% block content %}{% endblock %}
 </main>
+<footer class="mk-foot"><span>Manav Kalyan Credit Co-operative Society Ltd.</span>
+<span class="by">Powered by <img src="{{ url_for('static', filename='survetrics-logo.png') }}" alt="Survetrics"></span></footer>
 </body>
 </html>
