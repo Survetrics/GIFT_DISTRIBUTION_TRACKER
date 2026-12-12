@@ -74,8 +74,10 @@ def _filtered(q, status):
 
 
 def _siblings(rec):
-    """All policies (rows) of the same member in every branch: one gift per member."""
-    return Record.query.filter(Record.member_code == rec.member_code).all()
+    """All policies (rows) of the same member in every branch: one gift per member.
+    Re-read and locked until the save, so two branches clicking together can't both deliver."""
+    return (Record.query.filter(Record.member_code == rec.member_code).order_by(Record.id)
+            .populate_existing().with_for_update().all())
 
 
 def _delivered_policy(siblings):
@@ -291,6 +293,12 @@ def edit(rid):
     rec = scoped_records(current_user).filter(Record.id == rid).first_or_404()
     if request.method == "POST":
         form = request.form
+        siblings = _siblings(rec)
+        if form.get("loaded") != rec.version():
+            db.session.rollback()
+            flash("This record was changed by someone else after you opened it, so nothing was saved. "
+                  "Check it and save again.", "error")
+            return redirect(url_for("main.edit", rid=rid))
         try:
             due = int(form["due"]) if form.get("due", "").strip() else None  # blank = not known
             policy = float(form.get("policy_amt") or 0)
@@ -322,7 +330,7 @@ def edit(rid):
             rec.remark, rec.remark_manual = remark, True
 
         delivery_changed = any(before[f] != getattr(rec, f) for f in ("dist_status", "delivered_to", "mob"))
-        others = [r for r in _siblings(rec) if r.id != rec.id] if delivery_changed else []
+        others = [r for r in siblings if r.id != rec.id] if delivery_changed else []
         for other in others:  # one gift per member: delivery details are shared by all policies
             other.dist_status = rec.dist_status
             other.delivered_at = rec.delivered_at

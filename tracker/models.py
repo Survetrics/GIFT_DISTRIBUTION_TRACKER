@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta
 
 from flask_login import UserMixin
@@ -20,6 +21,10 @@ REMARK_OPTIONS = [
     "Not reachable",
     "Come later",
 ]
+
+
+# every wording auto_remark() can produce: never taken from a file, always worked out again
+AUTO_REMARK = re.compile(r"Completely paid|Policy amount missing|Due missing|Amount pending: Rs\. [\d,]+ \(\d+ due\)")
 
 
 def now_ist():
@@ -87,6 +92,10 @@ class Record(db.Model):
     delivered_at = db.Column(db.DateTime)
     updated_by = db.Column(db.String(60), default="")
     updated_at = db.Column(db.DateTime)
+
+    def version(self):
+        """Changes whenever someone saves the record; the Update page sends it back to prove it is not stale."""
+        return f"{self.dist_status}|{self.due}|{self.updated_at.isoformat() if self.updated_at else ''}"
 
     def auto_remark(self):
         if self.due is None:  # blank or unreadable in the sheet: not the same as nothing due

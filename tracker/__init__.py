@@ -15,8 +15,8 @@ def _check_online_settings(config):
         return
     if len(config["SECRET_KEY"]) < 32 or not os.environ.get("SECRET_KEY"):
         raise RuntimeError("Set SECRET_KEY to 32+ random characters before running online.")
-    if os.environ.get("ADMIN_PASSWORD", "admin123") in ("admin123", "change-me-now"):
-        raise RuntimeError("Set ADMIN_PASSWORD to your own password before running online.")
+    if len(os.environ.get("ADMIN_PASSWORD", "")) < 12 or os.environ["ADMIN_PASSWORD"] == "change-me-now":
+        raise RuntimeError("Set ADMIN_PASSWORD to your own password of 12+ characters before running online.")
     if config["SQLALCHEMY_DATABASE_URI"] == _local_db_url():
         raise RuntimeError("Set DATABASE_URL to a PostgreSQL database before running online.")
 

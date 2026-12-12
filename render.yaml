@@ -1,9 +1,3 @@
-databases:
-  - name: gift-tracker-db
-    plan: 0.1c-256mb              # paid: Render deletes free databases after 30 days
-    region: singapore
-    ipAllowList: []               # only reachable from inside Render
-
 services:
   - type: web
     name: gift-tracker
@@ -25,6 +19,4 @@ services:
       - key: COOKIE_SECURE
         value: "1"
       - key: DATABASE_URL
-        fromDatabase:
-          name: gift-tracker-db
-          property: connectionString
+        sync: false               # a PostgreSQL address; not Render's free one, it is deleted after 30 days

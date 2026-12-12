@@ -74,8 +74,9 @@ def post(c, app, account, action, **data):
                   follow_redirects=True)
 
 
-def form(**changes):
-    return {"due": "3", "policy_amt": "1000", "dist_status": "Pending", "delivered_to": "", "mob": "",
+def form(app, account="A1", **changes):
+    """What the Update page posts, including the state the record had when the page was opened."""
+    return {"loaded": get(app, account).version(), "due": "3", "policy_amt": "1000", "dist_status": "Pending", "delivered_to": "", "mob": "",
             "kyc_status": "", "remark": "", **changes}
 
 
@@ -148,7 +149,7 @@ def test_blank_due_on_reupload_keeps_the_known_due(app):
 def test_saving_a_record_with_unknown_due_does_not_turn_it_into_paid(app):
     admin = login(app)
     upload(admin, [row(due=None)])
-    post(admin, app, "A1", "", **form(due="", remark="Due missing"))
+    post(admin, app, "A1", "", **form(app, due="", remark="Due missing"))
     assert (get(app).due, get(app).remark) == (None, "Due missing")
 
 
@@ -156,15 +157,15 @@ def test_saving_a_record_with_unknown_due_does_not_turn_it_into_paid(app):
 def test_automatic_remark_follows_the_due(app):
     admin = login(app)
     upload(admin, [row(due=3)])
-    post(admin, app, "A1", "", **form(due="0", remark=get(app).remark))
+    post(admin, app, "A1", "", **form(app, due="0", remark=get(app).remark))
     assert get(app).remark == "Completely paid"
 
 
 def test_remark_typed_by_a_person_is_kept(app):
     admin = login(app)
     upload(admin, [row(due=3)])
-    post(admin, app, "A1", "", **form(remark="Come later"))
-    post(admin, app, "A1", "", **form(due="0", remark="Come later"))
+    post(admin, app, "A1", "", **form(app, remark="Come later"))
+    post(admin, app, "A1", "", **form(app, due="0", remark="Come later"))
     assert get(app).remark == "Come later"
 
 
@@ -196,9 +197,10 @@ def test_online_start_is_refused_with_the_published_defaults(monkeypatch):
     with pytest.raises(RuntimeError, match="SECRET_KEY"):
         create_app(MEMORY)
     monkeypatch.setenv("SECRET_KEY", "s" * 40)
-    monkeypatch.setenv("ADMIN_PASSWORD", "admin123")
-    with pytest.raises(RuntimeError, match="ADMIN_PASSWORD"):
-        create_app(MEMORY)
+    for weak in ("admin123", "", "x"):
+        monkeypatch.setenv("ADMIN_PASSWORD", weak)
+        with pytest.raises(RuntimeError, match="ADMIN_PASSWORD"):
+            create_app(MEMORY)
     monkeypatch.setenv("ADMIN_PASSWORD", "a-real-password")
     with pytest.raises(RuntimeError, match="DATABASE_URL"):
         create_app()
@@ -213,3 +215,42 @@ def test_no_data_folder_is_made_when_another_database_is_used(monkeypatch, tmp_p
 
 def test_health_check_needs_no_login(app):
     assert app.test_client().get("/healthz").text == "ok"
+
+
+# --- found by the independent review
+def test_an_old_page_cannot_cancel_a_delivery(app):
+    admin = login(app)
+    upload(admin, [row(account="A1"), row("Burari", account="A2")])
+    opened_before = form(app, mob="98")
+    post(admin, app, "A2", "/deliver", delivered_to="Asha")
+    page = post(admin, app, "A1", "", **opened_before).text
+    assert "changed by someone else" in page
+    assert (get(app, "A1").dist_status, get(app, "A2").dist_status) == ("Delivered", "Delivered")
+
+
+def test_update_page_carries_the_version(app):
+    admin = login(app)
+    upload(admin, [row()])
+    assert f'name="loaded" value="{get(app).version()}"' in admin.get(f"/record/{get(app).id}").text
+
+
+@pytest.mark.parametrize("status, expected", [
+    ("Delivered", "Delivered"), ("YES", "Delivered"), ("Gift given", "Delivered"),
+    ("Undelivered", "Pending"), ("Yet to be delivered", "Pending"), ("To be given", "Pending"),
+    ("Non delivered", "Pending"), ("Delivery refused", "Pending")])
+def test_only_clear_wording_counts_as_delivered(app, status, expected):
+    upload(login(app), [row(status=status)])
+    assert get(app).dist_status == expected
+
+
+@pytest.mark.parametrize("due", [0.5, "nan", "inf", 20261125000])
+def test_impossible_due_is_missing_not_paid(app, due):
+    upload(login(app), [row(due=due)])
+    assert (get(app).due, get(app).remark) == (None, "Due missing")
+
+
+@pytest.mark.parametrize("due, remark, expected", [
+    (0, "Amount pending: Rs. 2,000 (2 due)", "Completely paid"), (None, "Completely paid", "Due missing")])
+def test_automatic_wording_in_a_file_is_worked_out_again(app, due, remark, expected):
+    upload(login(app), [row(due=due, remark=remark)])
+    assert get(app).remark == expected

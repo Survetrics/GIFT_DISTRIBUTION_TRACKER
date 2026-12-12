@@ -1,12 +1,13 @@
 import csv
 import io
+import math
 import re
 from datetime import date, datetime
 
 from openpyxl import load_workbook
 
 from .extensions import db
-from .models import Record, now_ist
+from .models import AUTO_REMARK, Record, now_ist
 
 
 class ParseError(Exception):
@@ -65,20 +66,31 @@ def _number(value):
     if not text:
         return None
     try:
-        return float(text)
+        number = float(text)
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
+
+
+def _due(value):
+    """Pending instalments as a whole number, or None when the cell can't be one (blank, 0.5, a date...)."""
+    number = _number(value)
+    if number is None or number != int(number) or number > MAX_DUE:
+        return None
+    return max(int(number), 0)
+
+
+# A wrong "Delivered" costs the member their gift, so only clear wording counts.
+DELIVERED_WORDS = {"delivered", "deliver", "delivred", "dilivered", "delivrd", "done", "given", "taken", "received",
+                   "yes", "y", "gift delivered", "gift given", "gift taken", "gift received"}
+MAX_DUE = 1000
 
 
 def _dist_status(value):
-    text = value.lower()
+    text = " ".join(value.lower().strip(" .!").split())
     if not text:
         return ""
-    if "not" in text or "pend" in text:
-        return "Pending"
-    if any(word in text for word in ("deliver", "delivr", "dilivered", "done", "given", "taken", "yes")):
-        return "Delivered"
-    return "Pending"
+    return "Delivered" if text in DELIVERED_WORDS else "Pending"
 
 
 def _read_table(file_storage):
@@ -147,8 +159,7 @@ def parse_file(file_storage):
             limit = Record.__table__.c[field].type.length
             if len(row[field]) > limit:
                 raise ParseError(f"Row {number}: {field.replace('_', ' ').title()} is longer than {limit} characters.")
-        due = _number(cell(source, "due"))
-        row["due"] = max(int(round(due)), 0) if due is not None else None
+        row["due"] = _due(cell(source, "due"))
         policy = _number(cell(source, "policy_amt"))
         row["policy_amt"] = max(policy, 0) if policy is not None else None
         row["dist_status"] = _dist_status(row["dist_status"])
@@ -174,7 +185,6 @@ def import_rows(rows, can_touch=None):
             blocked += 1  # row belongs to another branch
             continue
         is_new = record is None
-        old_auto = None if is_new or record.remark_manual else record.remark
         if is_new:
             record = Record(
                 member_code=data["member_code"],
@@ -205,8 +215,8 @@ def import_rows(rows, can_touch=None):
             record.delivered_at = now_ist()
             record.dist_status = "Delivered"
         record.recalc()
-        # keep a remark from the file only if it differs from the auto-generated one
-        if data["remark"] and data["remark"] not in (record.auto_remark(), old_auto):
+        # keep a remark from the file only if a person wrote it
+        if data["remark"] and not AUTO_REMARK.fullmatch(data["remark"]):
             record.remark = data["remark"]
             record.remark_manual = True
     # one gift per member: if any policy of a member is delivered, all of them are, in every branch

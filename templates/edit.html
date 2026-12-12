@@ -18,6 +18,7 @@
   </dl>
 
   <form method="post" class="grid">
+    <input type="hidden" name="loaded" value="{{ rec.version() }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Due (pending instalments) <input type="number" name="due" min="0" step="1" value="{{ rec.due if rec.due is not none else '' }}" placeholder="Not known"></label>
     <label>Policy Amt <input type="number" name="policy_amt" min="0" step="0.01" value="{{ rec.policy_amt or 0 }}" required></label>
