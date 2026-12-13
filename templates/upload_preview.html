@@ -13,6 +13,9 @@
   {% if missing_policy %}
   <div class="flash warning">{{ missing_policy }} row(s) have Due &gt; 0 but no Policy Amt, so their Amount Due will be 0 until you fill the policy amount.</div>
   {% endif %}
+  {% if blank_due %}
+  <div class="flash info">{{ blank_due }} row(s) have a blank Due, which is counted as nothing due.</div>
+  {% endif %}
   {% if missing_due %}
   <div class="flash warning">{{ missing_due }} row(s) have no readable Due. New records are marked "Due missing"; existing ones keep the Due already saved.</div>
   {% endif %}

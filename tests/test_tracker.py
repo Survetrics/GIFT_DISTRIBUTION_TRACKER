@@ -46,9 +46,9 @@ def branch_user(app, admin, name, branch):
     return login(app, name, "branch-pass-1")
 
 
-def preview(c, rows):
+def preview(c, rows, head=HEAD):
     book = Workbook()
-    for r in [HEAD] + rows:
+    for r in [head] + rows:
         book.active.append(r)
     out = io.BytesIO()
     book.save(out)
@@ -57,8 +57,8 @@ def preview(c, rows):
                   content_type="multipart/form-data", follow_redirects=True)
 
 
-def upload(c, rows):
-    page = preview(c, rows).text
+def upload(c, rows, head=HEAD):
+    page = preview(c, rows, head).text
     pending = re.search(r'name="token" value="([^"]+)"', page).group(1)
     c.post("/upload/confirm", data={"csrf_token": token(c, "/upload"), "token": pending})
     return page
@@ -124,10 +124,32 @@ def test_reupload_saying_pending_keeps_the_delivery(app):
 
 
 # --- dues
-@pytest.mark.parametrize("due", [None, "2 months"])
-def test_missing_or_unreadable_due_is_not_completely_paid(app, due):
+def test_blank_due_means_nothing_is_due(app):
+    page = upload(login(app), [row(due=None), row(code="M2", account="A2", due="  ")])
+    assert "2 row(s) have a blank Due" in page and "no readable Due" not in page
+    assert (get(app).due, get(app).remark) == (0, "Completely paid")
+    assert get(app, "A2").due == 0
+
+
+def test_file_without_a_due_column_does_not_mark_anyone_paid(app):
     admin = login(app)
-    page = upload(admin, [row(due=due)])
+    upload(admin, [row(due=3)])
+    cut = lambda cells: cells[:5] + cells[6:]
+    upload(admin, [cut(row()), cut(row(code="M2", account="A2"))], head=cut(HEAD))
+    assert (get(app).due, get(app, "A2").due) == (3, None)
+
+
+def test_backup_keeps_an_unreadable_due_unknown(app):
+    admin = login(app)
+    upload(admin, [row(due="2 months")])
+    rows = [list(r) for r in load_workbook(io.BytesIO(admin.get("/export").data)).active.values]
+    upload(admin, rows[1:], head=rows[0])
+    assert (get(app).due, get(app).remark) == (None, "Due missing")
+
+
+def test_unreadable_due_is_not_completely_paid(app):
+    admin = login(app)
+    page = upload(admin, [row(due="2 months")])
     assert "no readable Due" in page
     assert (get(app).due, get(app).remark) == (None, "Due missing")
     for url in ("/", "/dashboard", "/export", f"/record/{get(app).id}"):
@@ -139,16 +161,16 @@ def test_zero_due_is_completely_paid(app):
     assert get(app).remark == "Completely paid"
 
 
-def test_blank_due_on_reupload_keeps_the_known_due(app):
+def test_blank_due_on_reupload_clears_the_old_due(app):
     admin = login(app)
     upload(admin, [row(due=3)])
     upload(admin, [row(due=None)])
-    assert get(app).due == 3
+    assert (get(app).due, get(app).remark) == (0, "Completely paid")
 
 
 def test_saving_a_record_with_unknown_due_does_not_turn_it_into_paid(app):
     admin = login(app)
-    upload(admin, [row(due=None)])
+    upload(admin, [row(due="2 months")])
     post(admin, app, "A1", "", **form(app, due="", remark="Due missing"))
     assert (get(app).due, get(app).remark) == (None, "Due missing")
 
@@ -250,7 +272,7 @@ def test_impossible_due_is_missing_not_paid(app, due):
 
 
 @pytest.mark.parametrize("due, remark, expected", [
-    (0, "Amount pending: Rs. 2,000 (2 due)", "Completely paid"), (None, "Completely paid", "Due missing")])
+    (0, "Amount pending: Rs. 2,000 (2 due)", "Completely paid"), ("2 months", "Completely paid", "Due missing")])
 def test_automatic_wording_in_a_file_is_worked_out_again(app, due, remark, expected):
     upload(login(app), [row(due=due, remark=remark)])
     assert get(app).remark == expected

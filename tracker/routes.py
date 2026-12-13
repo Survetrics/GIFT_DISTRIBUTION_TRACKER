@@ -269,6 +269,8 @@ def export():
     sheet.append([header for header, _ in EXPORT_COLUMNS] + ["Delivered On", "Updated By"])
     for rec in records:
         row = [getattr(rec, field) for _, field in EXPORT_COLUMNS]
+        if rec.due is None:  # a blank would be read back as nothing due
+            row[[field for _, field in EXPORT_COLUMNS].index("due")] = "Not known"
         row.append(rec.delivered_at.strftime("%d/%m/%Y %H:%M") if rec.delivered_at else "")
         row.append(rec.updated_by or "")
         sheet.append(row)
@@ -497,6 +499,7 @@ def upload():
             total=len(allowed),
             sample=allowed[:10],
             missing_policy=sum(1 for r in allowed if (r["due"] or 0) > 0 and not r["policy_amt"]),
+            blank_due=sum(1 for r in allowed if r["due_blank"]),
             missing_due=sum(1 for r in allowed if r["due"] is None),
         )
     return render_template("upload.html", branches=BRANCHES)

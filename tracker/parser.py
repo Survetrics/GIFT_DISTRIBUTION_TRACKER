@@ -73,7 +73,9 @@ def _number(value):
 
 
 def _due(value):
-    """Pending instalments as a whole number, or None when the cell can't be one (blank, 0.5, a date...)."""
+    """Pending instalments as a whole number; blank = nothing due; None when the cell can't be one (0.5, a date...)."""
+    if not _text(value):
+        return 0
     number = _number(value)
     if number is None or number != int(number) or number > MAX_DUE:
         return None
@@ -159,7 +161,9 @@ def parse_file(file_storage):
             limit = Record.__table__.c[field].type.length
             if len(row[field]) > limit:
                 raise ParseError(f"Row {number}: {field.replace('_', ' ').title()} is longer than {limit} characters.")
-        row["due"] = _due(cell(source, "due"))
+        due = cell(source, "due")
+        row["due"] = _due(due) if "due" in found else None  # no Due column at all: not known
+        row["due_blank"] = "due" in found and not _text(due)
         policy = _number(cell(source, "policy_amt"))
         row["policy_amt"] = max(policy, 0) if policy is not None else None
         row["dist_status"] = _dist_status(row["dist_status"])
@@ -172,7 +176,8 @@ def import_rows(rows, can_touch=None):
 
     Master fields always come from the file; tracking fields (distribution status,
     delivered to, mob, KYC, remark, due, policy amount) only overwrite when the file
-    has a value, so work done in the app is not lost on re-upload. A delivery is never
+    has a value, so work done in the app is not lost on re-upload. Only a blank Due counts
+    as a value: it means nothing is due. A delivery is never
     taken back by a file: use Undo in the app for that.
     """
     existing = {(r.member_code, r.account_number): r for r in Record.query.all()}

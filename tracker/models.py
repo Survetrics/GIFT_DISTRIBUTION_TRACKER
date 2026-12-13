@@ -80,7 +80,7 @@ class Record(db.Model):
     account_number = db.Column(db.String(60), nullable=False, default="")
     open_date = db.Column(db.String(20), default="")
     close_date = db.Column(db.String(20), default="")
-    due = db.Column(db.Integer)  # empty = not known (no default: 0 would read as fully paid)
+    due = db.Column(db.Integer)  # empty = unreadable or no Due column (a blank cell in the sheet is 0)
     policy_amt = db.Column(db.Float, default=0)
     amount_due = db.Column(db.Float, default=0)
     dist_status = db.Column(db.String(20), default="Pending")
@@ -98,7 +98,7 @@ class Record(db.Model):
         return f"{self.dist_status}|{self.due}|{self.updated_at.isoformat() if self.updated_at else ''}"
 
     def auto_remark(self):
-        if self.due is None:  # blank or unreadable in the sheet: not the same as nothing due
+        if self.due is None:  # unreadable in the sheet: not the same as nothing due
             return "Due missing"
         due = int(self.due)
         if due == 0:
